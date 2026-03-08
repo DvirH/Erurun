@@ -7,7 +7,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
+  --font-sans: var(--font-rubik), sans-serif;
   --font-mono: var(--font-geist-mono);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -126,4 +126,48 @@
   html {
     @apply font-sans;
   }
+}
+
+/* Chat bubble styles */
+.chat-bubble-user {
+  @apply ml-auto mr-0 bg-primary text-primary-foreground rounded-2xl rounded-bl-sm px-4 py-2.5 max-w-[80%];
+}
+
+.chat-bubble-assistant {
+  @apply mr-auto ml-0 bg-muted text-foreground rounded-2xl rounded-br-sm px-4 py-2.5 max-w-[85%];
+}
+
+/* Streaming cursor */
+.streaming-cursor::after {
+  content: "▊";
+  animation: blink 1s step-end infinite;
+  @apply text-primary mr-0.5;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* Upload zone */
+.upload-zone {
+  @apply border-2 border-dashed border-muted-foreground/30 rounded-xl p-8
+    transition-colors cursor-pointer hover:border-primary/50 hover:bg-primary/5;
+}
+
+.upload-zone.drag-over {
+  @apply border-primary bg-primary/10;
+}
+
+/* Markdown content in appeal */
+.appeal-markdown h1 { @apply text-xl font-bold mb-3 mt-4; }
+.appeal-markdown h2 { @apply text-lg font-bold mb-2 mt-3; }
+.appeal-markdown h3 { @apply text-base font-bold mb-2 mt-2; }
+.appeal-markdown p { @apply mb-2 leading-relaxed; }
+.appeal-markdown ul { @apply list-disc pr-6 mb-2; }
+.appeal-markdown ol { @apply list-decimal pr-6 mb-2; }
+.appeal-markdown li { @apply mb-1; }
+.appeal-markdown strong { @apply font-bold; }
+.appeal-markdown blockquote {
+  @apply border-r-4 border-primary/30 pr-4 my-2 text-muted-foreground italic;
 }
