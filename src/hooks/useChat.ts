@@ -1,8 +1,21 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { nanoid } from "nanoid";
-import type { ChatMessage, ChatPhase, FineData } from "@/lib/types";
+import type { ChatMessage, ChatPhase, FineData, EvidenceAttachment } from "@/lib/types";
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      // Strip data URL prefix to get raw base64
+      resolve(result.split(",")[1]);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 
 export function useChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -11,12 +24,26 @@ export function useChat() {
       role: "assistant",
       contentType: "text",
       content:
-        "שלום! אני ערעורון 🏛️\nהעלה/י תמונה או PDF של דו\"ח התנועה ואעזור לך לנסח ערעור מקצועי.",
+        "שלום! אני ערעורון\nאעזור לך לנסח ערעור מקצועי על דו\"ח תנועה.\nכדי להתחיל, אנא הזן/י את כתובת האימייל שלך.",
+    },
+    {
+      id: nanoid(),
+      role: "assistant",
+      contentType: "contact-form",
+      content: "",
     },
   ]);
-  const [phase, setPhase] = useState<ChatPhase>("upload");
+  const [phase, setPhase] = useState<ChatPhase>("contact");
   const [fineData, setFineData] = useState<FineData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+
+  // Store confirmed data + evidence for after payment
+  const pendingAppeal = useRef<{
+    data: FineData;
+    evidence: string;
+    attachments: EvidenceAttachment[];
+  } | null>(null);
 
   const addMessage = useCallback((msg: Omit<ChatMessage, "id">) => {
     const message = { ...msg, id: nanoid() };
@@ -30,9 +57,29 @@ export function useChat() {
     );
   }, []);
 
+  const handleContactSubmit = useCallback(
+    (email: string) => {
+      setUserEmail(email);
+
+      addMessage({
+        role: "user",
+        contentType: "text",
+        content: email,
+      });
+
+      addMessage({
+        role: "assistant",
+        contentType: "text",
+        content: "תודה! כעת העלה/י תמונה או PDF של דו\"ח התנועה.",
+      });
+
+      setPhase("upload");
+    },
+    [addMessage]
+  );
+
   const handleFileUpload = useCallback(
     async (file: File) => {
-      // Add user message with file
       addMessage({
         role: "user",
         contentType: "file",
@@ -40,7 +87,6 @@ export function useChat() {
         fileName: file.name,
       });
 
-      // Add loading message
       const loadingId = addMessage({
         role: "assistant",
         contentType: "loading",
@@ -53,6 +99,9 @@ export function useChat() {
       try {
         const formData = new FormData();
         formData.append("file", file);
+        if (userEmail) {
+          formData.append("email", userEmail);
+        }
 
         const res = await fetch("/api/extract", {
           method: "POST",
@@ -67,7 +116,6 @@ export function useChat() {
         const data = await res.json();
         setFineData(data.fineData);
 
-        // Replace loading with fine data card
         updateMessage(loadingId, {
           contentType: "fine-data",
           content: "נתוני הדו\"ח חולצו בהצלחה. אנא בדוק/י את הפרטים:",
@@ -85,70 +133,138 @@ export function useChat() {
         setIsLoading(false);
       }
     },
-    [addMessage, updateMessage]
+    [addMessage, updateMessage, userEmail]
   );
 
-  const handleConfirmAndAppeal = useCallback(
-    async (confirmedData: FineData, evidence: string) => {
+  const handleConfirmData = useCallback(
+    (confirmedData: FineData, evidence: string) => {
       setFineData(confirmedData);
 
-      // User confirmation message
       addMessage({
         role: "user",
         contentType: "text",
         content: evidence
           ? `אישרתי את הנתונים. טענות נוספות: ${evidence}`
-          : "אישרתי את הנתונים. אנא נסח ערעור.",
+          : "אישרתי את הנתונים.",
       });
 
-      // Streaming appeal message
-      const appealId = addMessage({
+      // Store data + text evidence; attachments will be added in evidence phase
+      pendingAppeal.current = { data: confirmedData, evidence, attachments: [] };
+
+      addMessage({
         role: "assistant",
-        contentType: "appeal",
+        contentType: "text",
+        content: "אם יש ברשותך תמונות מהמקום, צילומי מסך או מסמכים נוספים שיכולים לתמוך בערעור — זה הזמן להוסיף אותם.",
+      });
+
+      addMessage({
+        role: "assistant",
+        contentType: "evidence-upload",
         content: "",
       });
 
-      setPhase("appealing");
-      setIsLoading(true);
-
-      try {
-        const res = await fetch("/api/appeal", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fineData: confirmedData, evidence }),
-        });
-
-        if (!res.ok) {
-          throw new Error("Failed to generate appeal");
-        }
-
-        const reader = res.body?.getReader();
-        if (!reader) throw new Error("No reader available");
-
-        const decoder = new TextDecoder();
-        let accumulated = "";
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          accumulated += decoder.decode(value, { stream: true });
-          updateMessage(appealId, { content: accumulated });
-        }
-
-        setPhase("done");
-      } catch (error) {
-        updateMessage(appealId, {
-          contentType: "text",
-          content: `שגיאה ביצירת הערעור: ${error instanceof Error ? error.message : "שגיאה לא ידועה"}`,
-        });
-        setPhase("confirm");
-      } finally {
-        setIsLoading(false);
-      }
+      setPhase("evidence");
     },
-    [addMessage, updateMessage]
+    [addMessage]
   );
+
+  const handleEvidenceSubmit = useCallback(
+    async (files: File[]) => {
+      if (files.length > 0) {
+        addMessage({
+          role: "user",
+          contentType: "text",
+          content: `הועלו ${files.length} ${files.length === 1 ? "קובץ" : "קבצים"} כראיות נוספות`,
+        });
+
+        // Convert files to base64 and store
+        const attachments: EvidenceAttachment[] = await Promise.all(
+          files.map(async (file) => ({
+            base64: await fileToBase64(file),
+            mimeType: file.type,
+            name: file.name,
+          }))
+        );
+
+        if (pendingAppeal.current) {
+          pendingAppeal.current.attachments = attachments;
+        }
+      } else {
+        addMessage({
+          role: "user",
+          contentType: "text",
+          content: "ממשיך ללא קבצים נוספים",
+        });
+      }
+
+      addMessage({
+        role: "assistant",
+        contentType: "payment",
+        content: "",
+      });
+
+      setPhase("payment");
+    },
+    [addMessage]
+  );
+
+  const handlePaymentComplete = useCallback(async () => {
+    if (!pendingAppeal.current) return;
+
+    const { data, evidence, attachments } = pendingAppeal.current;
+    pendingAppeal.current = null;
+
+    addMessage({
+      role: "user",
+      contentType: "text",
+      content: "התשלום בוצע בהצלחה",
+    });
+
+    const appealId = addMessage({
+      role: "assistant",
+      contentType: "appeal",
+      content: "",
+    });
+
+    setPhase("appealing");
+    setIsLoading(true);
+
+    try {
+      const res = await fetch("/api/appeal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fineData: data, evidence, attachments }),
+      });
+
+      if (!res.ok) {
+        throw new Error("Failed to generate appeal");
+      }
+
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error("No reader available");
+
+      const decoder = new TextDecoder();
+      let accumulated = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        accumulated += decoder.decode(value, { stream: true });
+        updateMessage(appealId, { content: accumulated });
+      }
+
+      setPhase("done");
+    } catch (error) {
+      updateMessage(appealId, {
+        contentType: "text",
+        content: `שגיאה ביצירת הערעור: ${error instanceof Error ? error.message : "שגיאה לא ידועה"}`,
+      });
+      setPhase("confirm");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [addMessage, updateMessage]);
 
   const reset = useCallback(() => {
     setMessages([
@@ -157,12 +273,20 @@ export function useChat() {
         role: "assistant",
         contentType: "text",
         content:
-          "שלום! אני ערעורון 🏛️\nהעלה/י תמונה או PDF של דו\"ח התנועה ואעזור לך לנסח ערעור מקצועי.",
+          "שלום! אני ערעורון\nאעזור לך לנסח ערעור מקצועי על דו\"ח תנועה.\nכדי להתחיל, אנא הזן/י את כתובת האימייל שלך.",
+      },
+      {
+        id: nanoid(),
+        role: "assistant",
+        contentType: "contact-form",
+        content: "",
       },
     ]);
-    setPhase("upload");
+    setPhase("contact");
     setFineData(null);
     setIsLoading(false);
+    setUserEmail(null);
+    pendingAppeal.current = null;
   }, []);
 
   return {
@@ -170,8 +294,12 @@ export function useChat() {
     phase,
     fineData,
     isLoading,
+    userEmail,
+    handleContactSubmit,
     handleFileUpload,
-    handleConfirmAndAppeal,
+    handleConfirmData,
+    handleEvidenceSubmit,
+    handlePaymentComplete,
     reset,
   };
 }

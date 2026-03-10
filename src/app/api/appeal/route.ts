@@ -1,11 +1,12 @@
 import { generateAppeal } from "@/lib/openai";
-import type { FineData } from "@/lib/types";
+import type { FineData, EvidenceAttachment } from "@/lib/types";
 
 export async function POST(request: Request) {
   try {
-    const { fineData, evidence } = (await request.json()) as {
+    const { fineData, evidence, attachments } = (await request.json()) as {
       fineData: FineData;
       evidence: string;
+      attachments?: EvidenceAttachment[];
     };
 
     if (!fineData) {
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of generateAppeal(fineData, evidence)) {
+          for await (const chunk of generateAppeal(fineData, evidence, attachments ?? [])) {
             controller.enqueue(encoder.encode(chunk));
           }
           controller.close();

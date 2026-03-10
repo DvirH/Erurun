@@ -13,10 +13,12 @@ export interface FineData {
 }
 
 export type ChatPhase =
+  | "contact"
   | "upload"
   | "extracting"
   | "confirm"
   | "evidence"
+  | "payment"
   | "appealing"
   | "done";
 
@@ -25,7 +27,10 @@ export type MessageContentType =
   | "file"
   | "fine-data"
   | "appeal"
-  | "loading";
+  | "loading"
+  | "contact-form"
+  | "evidence-upload"
+  | "payment";
 
 export interface ChatMessage {
   id: string;
@@ -37,6 +42,12 @@ export interface ChatMessage {
 }
 
 export interface UploadedFile {
+  base64: string;
+  mimeType: string;
+  name: string;
+}
+
+export interface EvidenceAttachment {
   base64: string;
   mimeType: string;
   name: string;
